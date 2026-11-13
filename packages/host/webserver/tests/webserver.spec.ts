@@ -92,6 +92,7 @@ async function loadComposition(
   gzip = false,
   host = '127.0.0.1',
   tls?: Partial<TlsConfig> | null,
+  allowWildcardHost = false,
 ): Promise<Context> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-webserver-loader-'))
   const configPath = join(root, 'cordis.yml')
@@ -100,6 +101,7 @@ async function loadComposition(
     '  config:',
     `    host: '${host}'`,
     `    port: ${String(port)}`,
+    ...(allowWildcardHost ? ['    allowWildcardHost: true'] : []),
     ...(tls === undefined
       ? []
       : tls === null
@@ -253,19 +255,7 @@ describe('real Loader composition', () => {
     }
   })
 
-  it('rejects every wildcard spelling by address value, not by text', () => {
-    // Every spelling node:net accepts that parses to the unspecified address:
-    // IPv4 any, IPv6 any in long and short forms, IPv4-compatible, and the
-    // IPv4-mapped forms of IPv4 any, with or without a zone.
-    for (const host of [
-      '0.0.0.0', '::', '::0', '0000::', '0::', '0:0:0:0:0:0:0:0', '::0.0.0.0', '::0.0.0.0%lo', '::%lo',
-      '::ffff:0.0.0.0', '::ffff:0:0', '::ffff:0000:0000', '0:0:0:0:0:ffff:0:0',
-      '0:0:0:0:0:ffff:0.0.0.0', '::ffff:0.0.0.0%eth0',
-    ]) {
-      expect(() => HttpServer.Config({ host, port: 0 })).toThrow(
-        /is an unspecified \(wildcard\) address, which is not supported/,
-      )
-    }
+  it('rejects every non-literal bind spelling by address value, not by text', () => {
     for (const host of ['localhost', 'example.com', '*', '[::]', '[fd00::1]', '10.1.2.3/8']) {
       expect(() => HttpServer.Config({ host, port: 0 }))
         .toThrow(/is not a concrete IPv4 or IPv6 address literal/)
@@ -279,6 +269,12 @@ describe('real Loader composition', () => {
     const fiber = webserverFiber(denied)
     expect(fiber?.state).toBe(FiberState.FAILED)
     await expect(fiber?.await()).rejects.toThrow(/is an unspecified \(wildcard\) address/)
+  })
+
+  it('binds every interface when the deployment opts into the wildcard', async () => {
+    const allowed = await loadComposition(0, false, '0.0.0.0', undefined, true)
+    const fiber = webserverFiber(allowed)
+    expect(fiber?.state).toBe(FiberState.ACTIVE)
   })
 
   it('classifies loopback bind addresses from the parsed value, including mapped and zone forms', () => {
@@ -334,6 +330,7 @@ describe('real Loader composition', () => {
   it('applies gzip only to eligible socket-backed HTTP responses', { timeout: 60_000 }, async () => {
     expect(HttpServer.Config({ host: '127.0.0.1', port: 0 })).toEqual({
       host: '127.0.0.1',
+      allowWildcardHost: false,
       port: 0,
       compression: 'none',
       compressionLevel: 1,
@@ -886,6 +883,7 @@ describe('real Loader composition', () => {
     const tls = { certFile: fixture.certFile, keyFile: fixture.keyFile }
     expect(HttpServer.Config({ host: '127.0.0.1', port: 0, tls })).toEqual({
       host: '127.0.0.1',
+      allowWildcardHost: false,
       port: 0,
       tls,
       compression: 'none',

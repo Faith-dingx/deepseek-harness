@@ -61,6 +61,7 @@ export const apply = ctx => globalThis.__webStartupApply(ctx)
     `  inject: [${WEB_STARTUP_SERVICE}]`,
     '  config:',
     "    host: !!js ctx.webStartup.host ?? '127.0.0.1'",
+    '    allowWildcardHost: !!js ctx.webStartup.allowWildcardHost',
     '    openBrowser: !!js ctx.webStartup.openBrowser',
     '    port: !!js ctx.webStartup.port ?? 3080',
     '    publicUrl: !!js ctx.webStartup.publicUrl',
@@ -107,6 +108,7 @@ describe('web command-line provider', () => {
     expect(values).toEqual({
       host: '127.0.0.1',
       openBrowser: false,
+      allowWildcardHost: false,
       port: 8080,
       trustedHosts: ['lab.internal', 'lab-2.internal', '10.0.0.9'],
       tls: { certFile: 'fullchain.pem', keyFile: 'private-key.pem' },
@@ -125,12 +127,33 @@ describe('web command-line provider', () => {
     expect(observed.exits).toEqual([1])
   })
 
+  it('accepts a wildcard --host when the invocation asks for it', async () => {
+    const { values, observed } = await bootProvider(['--host', '0.0.0.0', '--allow-wildcard-host'])
+    expect(values).toEqual({
+      host: '0.0.0.0',
+      openBrowser: true,
+      allowWildcardHost: true,
+      trustedHosts: [],
+    })
+    expect(observed.readerConfig).toEqual({
+      host: '0.0.0.0',
+      openBrowser: true,
+      allowWildcardHost: true,
+      port: 3080,
+      publicUrl: undefined,
+      trustedHosts: [],
+      tls: undefined,
+    })
+    expect(observed.exits).toEqual([])
+  })
+
   it('leaves deployment values to each consumer when flags omit them', async () => {
     const { values, observed } = await bootProvider([])
-    expect(values).toEqual({ openBrowser: true, trustedHosts: [] })
+    expect(values).toEqual({ openBrowser: true, allowWildcardHost: false, trustedHosts: [] })
     expect(observed.readerConfig).toEqual({
       host: '127.0.0.1',
       openBrowser: true,
+      allowWildcardHost: false,
       port: 3080,
       trustedHosts: [],
     })
@@ -162,12 +185,14 @@ describe('web command-line provider', () => {
     ])
     expect(values).toEqual({
       openBrowser: true,
+      allowWildcardHost: false,
       publicUrl: 'https://web.example/ui',
       trustedHosts: ['lab.internal'],
     })
     expect(observed.readerConfig).toEqual({
       host: '127.0.0.1',
       openBrowser: true,
+      allowWildcardHost: false,
       port: 3080,
       publicUrl: 'https://web.example/ui',
       trustedHosts: ['lab.internal'],

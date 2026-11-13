@@ -179,12 +179,13 @@
     # by the web-runtime row below through the fallback seat. Routing and
     # browser-facing asset paths do not depend on the advertised URL, which the
     # web-runtime row owns; Connection reads trust authorities from webStartup.
-    # This row rejects wildcard binds.
+    # This row rejects wildcard binds unless the invocation asks for them.
     - id: webserver
       name: '@deepseek-ai/dsh-host-webserver'
       inject: [webStartup]
       config:
         host: !!js ctx.webStartup.host ?? '127.0.0.1'
+        allowWildcardHost: !!js ctx.webStartup.allowWildcardHost
         port: !!js ctx.webStartup.port ?? 3080
         tls: !!js ctx.webStartup.tls
         compression: gzip
@@ -618,3 +619,27 @@
       name: '@deepseek-ai/dsh-agent-preset-registry'
       config:
         default: standard
+
+# Locally authored presets: `$DSH_HOME/.agent-presets/*` scanned at boot and
+# registered into the registry above. 0.1.5 carried this scan inside
+# `dsh-agent-presets`; 0.2.2 upstream dropped it, so the restored package
+# only supplies the user root — the shipped presets remain the patch files
+# under `presets/`.
+- insert:
+    - id: agent-preset-discovery
+      name: '@deepseek-ai/dsh-agent-presets'
+      config:
+        roots: []
+        includeUserRoot: true
+
+# The host-plane terminal surface is NOT mounted here.
+#
+# 0.2.2-rc.2 ships the `terminals` service through the profile's own patch
+# layer (`~/.dsh/profiles/<name>/cordis.patch.yml` mounts `terminal` +
+# `terminal-bash` at the host plane). This bundle used to add its own copy
+# (`pty` / `terminal-bash` / `terminal-pwsh`) because the 0.2.2-alpha.2 web
+# bundle shipped no terminal row at all — but a second copy of
+# `@deepseek-ai/dsh-terminal` registers the `terminals` service twice and
+# cordis rejects the duplicate ("service \"terminals\" has been registered").
+# The service is global by contract (`tool-bash-persistent` injects
+# `terminals`), so exactly one host-plane provider may exist.

@@ -118,7 +118,20 @@
     "@deepseek-ai/dsh-experimental-plugin-market-bundle": "workspace:*",
     "@deepseek-ai/dsh-personalized-recommendations": "workspace:*",
     "@deepseek-ai/dsh-experimental-forge-bundle": "workspace:*",
-    "@deepseek-ai/dsh-deepseek-chat-import": "workspace:*"
+    "@deepseek-ai/dsh-deepseek-chat-import": "workspace:*",
+    "@deepseek-ai/cordis-plugin-hmr": "workspace:^",
+    "@deepseek-ai/dsh-dep-align-guard": "workspace:^",
+    "@deepseek-ai/dsh-guard-main-agent": "workspace:^",
+    "@deepseek-ai/dsh-hooks-claude-code": "workspace:^",
+    "@deepseek-ai/dsh-hooks-codex": "workspace:^",
+    "@deepseek-ai/dsh-injection-manager": "workspace:^",
+    "@deepseek-ai/dsh-memory-guard": "workspace:^",
+    "@deepseek-ai/dsh-memory-manager": "workspace:^",
+    "@deepseek-ai/dsh-skill-router": "workspace:^",
+    "@deepseek-ai/dsh-subagent-guard": "workspace:^",
+    "@deepseek-ai/dsh-tool-ralph": "workspace:^",
+    "@deepseek-ai/dsh-webhook": "workspace:^",
+    "@deepseek-ai/dsh-webhook-github": "workspace:^"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-skill-badge": "workspace:*",

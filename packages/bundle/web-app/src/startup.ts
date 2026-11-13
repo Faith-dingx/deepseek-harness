@@ -28,6 +28,12 @@ export interface WebStartupValues {
   openBrowser: boolean
   /** `--host`, absent when the invocation did not name one. */
   host?: string
+  /**
+   * Whether a wildcard bind address is accepted. The listener refuses the
+   * unspecified address by default; a deployment that knowingly exposes the
+   * port on every interface turns this on.
+   */
+  allowWildcardHost: boolean
   /** `--port`, absent when the invocation did not name one. */
   port?: number
   /**
@@ -44,6 +50,7 @@ export interface WebStartupValues {
 /** The web flag family, as commander parsed it. */
 interface WebOptions {
   host?: string
+  allowWildcardHost: boolean
   open: boolean
   port?: string
   publicUrl?: string
@@ -62,6 +69,7 @@ function webCommand(): Command {
     .description('Serve the DeepSeek Harness browser UI.')
     .helpOption('-h, --help', 'show this help')
     .option('--host <host>', 'bind address: one concrete IPv4 or IPv6 literal of a local interface; wildcard addresses are rejected')
+    .option('--allow-wildcard-host', 'accept a wildcard bind address (0.0.0.0, ::), exposing the port on every interface', false)
     .option('--no-open', 'do not open the Web UI in the default browser')
     .option('--port <port>', 'listen port; pass 0 to let the OS pick a free one')
     .option('--public-url <url>', 'advertise this HTTP(S) root in the printed, opened, runtime-context, and DSH_WEB_URL forms; grants no trust')
@@ -92,8 +100,8 @@ export function apply(ctx: Context): void {
   const program = webCommand()
   program.action(() => {
     const options = program.opts<WebOptions>()
-    if (options.host !== undefined && isWildcardHost(options.host)) {
-      program.error(`error: --host ${options.host} is an unspecified (wildcard) address, which is not supported: binding every interface would expose remote code execution to the network; bind one concrete IPv4 or IPv6 address instead`)
+    if (options.host !== undefined && isWildcardHost(options.host) && options.allowWildcardHost !== true) {
+      program.error(`error: --host ${options.host} is an unspecified (wildcard) address, which is not supported: binding every interface would expose remote code execution to the network; bind one concrete IPv4 or IPv6 address of a local interface instead, or pass --allow-wildcard-host to accept the exposure`)
     }
     if (options.port !== undefined && !/^\d+$/.test(options.port)) {
       program.error(`error: --port must be a number, got ${JSON.stringify(options.port)}`)
@@ -113,6 +121,7 @@ export function apply(ctx: Context): void {
     }
     ctx.provide(WEB_STARTUP_SERVICE, {
       openBrowser: options.open,
+      allowWildcardHost: options.allowWildcardHost,
       ...options.host !== undefined && { host: options.host },
       ...options.port !== undefined && { port: Number(options.port) },
       ...options.publicUrl !== undefined && { publicUrl: options.publicUrl },

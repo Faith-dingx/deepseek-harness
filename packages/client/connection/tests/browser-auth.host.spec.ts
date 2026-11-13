@@ -3,7 +3,6 @@
 import { createHmac } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
-import type { PeerId } from '@deepseek-ai/dsh-typert-protocol'
 import { BrowserAuth } from '../src/browser-auth.ts'
 import type { ConnectionIndexRequest, ConnectionIndexResponse } from '../src/rpc.ts'
 import { RecordCredentials } from './browser-credentials.ts'
@@ -16,7 +15,7 @@ function signedCookie(store: RecordCredentials, name: string, payload: unknown):
 }
 
 function signedBodyCookie(store: RecordCredentials, name: string, body: string): string {
-  const record = store.record
+  const record = store.sessionRecord
   if (record?.kind !== 'grant' || typeof record.payload !== 'object' || record.payload === null) {
     throw new Error('test credential store has no signing secret')
   }
@@ -55,9 +54,8 @@ function credentials(store: RecordCredentials): CredentialProvider {
 function createAuth(
   store: RecordCredentials,
   maxAgeDays = 30,
-  processOwner: object = {},
 ): Promise<BrowserAuth> {
-  return BrowserAuth.create(processOwner, credentials(store), maxAgeDays)
+  return BrowserAuth.create({}, credentials(store), maxAgeDays)
 }
 
 function request(url: string, authority = '127.0.0.1:3080', init?: {
@@ -77,12 +75,11 @@ function request(url: string, authority = '127.0.0.1:3080', init?: {
 function exchange(
   auth: BrowserAuth,
   authority = '127.0.0.1:3080',
-  secure = false,
 ): { cookie: string; launchUrl: string; state: ResponseState } {
   const launchUrl = auth.authenticatedUrl(`http://${authority}`)
   const target = new URL(launchUrl)
   const res = response()
-  expect(auth.authorizeIndex(request(`${target.pathname}${target.search}`, authority), res.value, secure)).toBe(false)
+  expect(auth.authorizeIndex(request(`${target.pathname}${target.search}`, authority), res.value)).toBe(false)
   const setCookie = res.state.headers?.['set-cookie']
   if (setCookie === undefined) throw new Error('token exchange did not set a cookie')
   return { cookie: setCookie.split(';', 1)[0]!, launchUrl, state: res.state }
@@ -92,85 +89,17 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('API credentials', () => {
-  it('refuses a request without a URL before publishing an API operator', async () => {
-    const auth = await createAuth(new RecordCredentials())
-    const publish = vi.fn(() => 'api-operator' as PeerId)
-    const res = response()
-
-    auth.authorizeConnect({ method: 'GET', headers: { host: 'localhost' } }, res.value, false, publish)
-
-    expect(res.state).toEqual({
-      status: 401,
-      headers: { 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8' },
-      body: 'dsh web authentication required; reopen the URL printed by dsh web.\n',
-    })
-    expect(publish).not.toHaveBeenCalled()
-  })
-
-  it('signs the published id and rejects browser confusion, tampering, audience mismatch, and expiry', async () => {
-    vi.useFakeTimers()
-    const store = new RecordCredentials()
-    const auth = await createAuth(store)
-    const authority = '127.0.0.1:3080'
-    const id = 'api-operator' as PeerId
-    const issuedAt = Date.now()
-    const publish = vi.fn(() => id)
-    const res = response()
-    auth.authorizeConnect(request(auth.authenticatedUrl(`http://${authority}/connect`)), {
-      ...res.value,
-      writeHead(status, headers) {
-        expect(publish).toHaveBeenCalledExactlyOnceWith('none')
-        return res.value.writeHead(status, headers)
-      },
-    }, false, publish)
-    const cookie = res.state.headers?.['set-cookie']?.split(';', 1)[0]
-    if (cookie === undefined) throw new Error('API connect did not set a cookie')
-    const [name, value] = cookie.split('=') as [string, string]
-    const payload = { version: 2, authority, id, issuedAt, expiresAt: issuedAt + 30 * 86_400_000 }
-    expect(JSON.parse(Buffer.from(value.split('.')[1]!, 'base64url').toString('utf8'))).toEqual(payload)
-    expect(auth.authenticateApi(request('/', authority, { cookie }))).toBe(id)
-    expect(auth.isAuthenticated(request('/', authority, { cookie }))).toBe(false)
-    expect(auth.authenticateApi(request('/', authority, { cookie: exchange(auth).cookie }))).toBeUndefined()
-    expect(auth.isAuthenticated(request('/', authority, { cookie: cookie.replace('=v2.', '=v1.') }))).toBe(false)
-    expect(auth.authenticateApi(request('/', authority, { cookie: `${cookie.slice(0, -1)}!` }))).toBeUndefined()
-    expect(auth.authenticateApi(request('/', 'localhost:3080', { cookie }))).toBeUndefined()
-    expect(auth.authenticateApi(request('/', '127.0.0.1:3081', { cookie }))).toBeUndefined()
-    expect(auth.authenticateApi(request('/', authority, { cookie }), true)).toBeUndefined()
-    for (const invalid of [
-      { ...payload, version: 3 },
-      { ...payload, authority: 'localhost:3080' },
-      { ...payload, id: '' },
-      { ...payload, id: 42 },
-      { ...payload, id: undefined },
-      { ...payload, issuedAt: issuedAt + 1 },
-      { ...payload, issuedAt: 0.5 },
-      { ...payload, expiresAt: 'later' },
-      { ...payload, expiresAt: issuedAt - 1 },
-    ]) {
-      const invalidCookie = signedCookie(store, name, invalid).replace('=v1.', '=v2.')
-      expect(auth.authenticateApi(request('/', authority, { cookie: invalidCookie }))).toBeUndefined()
-      expect(auth.isAuthenticated(request('/', authority, { cookie: invalidCookie }))).toBe(false)
-    }
-    const shorter = await createAuth(store, 1)
-    expect(shorter.authenticateApi(request('/', authority, { cookie }))).toBeUndefined()
-    vi.setSystemTime(payload.expiresAt)
-    expect(auth.authenticateApi(request('/', authority, { cookie }))).toBeUndefined()
-  })
-})
-
 describe('BrowserAuth', () => {
-  it('mints one process token and a persistent authority-bound cookie', async () => {
+  it('mints one durable launch token and a persistent authority-bound cookie', async () => {
     const store = new RecordCredentials()
-    const processOwner = {}
-    const first = await createAuth(store, 30, processOwner)
+    const first = await createAuth(store, 30)
     const login = exchange(first)
 
     expect(login.state).toMatchObject({
       status: 303,
       headers: {
         'cache-control': 'no-store',
-        'location': './',
+        'location': '/',
         'referrer-policy': 'no-referrer',
       },
     })
@@ -184,80 +113,34 @@ describe('BrowserAuth', () => {
     expect(first.isAuthenticated(request('/', 'localhost:3080', { cookie: login.cookie }))).toBe(false)
     expect(first.isAuthenticated(request('/', '127.0.0.1:3081', { cookie: login.cookie }))).toBe(false)
 
-    const reloaded = await createAuth(store, 30, processOwner)
+    const reloaded = await createAuth(store, 30)
     expect(reloaded.authenticatedUrl('http://127.0.0.1:3080')).toBe(login.launchUrl)
     expect(reloaded.isAuthenticated(request('/', '127.0.0.1:3080', { cookie: login.cookie }))).toBe(true)
 
     const restarted = await createAuth(store)
-    expect(new URL(restarted.authenticatedUrl('http://127.0.0.1:3080')).searchParams.get('token'))
-      .not.toBe(new URL(login.launchUrl).searchParams.get('token'))
+    expect(restarted.authenticatedUrl('http://127.0.0.1:3080')).toBe(login.launchUrl)
     expect(restarted.isAuthenticated(request('/', '127.0.0.1:3080', { cookie: login.cookie }))).toBe(true)
-    const staleUrl = new URL(login.launchUrl)
-    const redirected = response()
+    const relaunch = new URL(login.launchUrl)
+    const reminted = response()
     expect(restarted.authorizeIndex(request(
-      `${staleUrl.pathname}${staleUrl.search}`,
+      `${relaunch.pathname}${relaunch.search}`,
       '127.0.0.1:3080',
       { cookie: login.cookie },
-    ), redirected.value)).toBe(false)
-    expect(redirected.state).toEqual({
-      status: 303,
-      headers: {
-        'cache-control': 'no-store',
-        'location': './',
-        'referrer-policy': 'no-referrer',
-      },
-    })
+    ), reminted.value)).toBe(false)
+    expect(reminted.state.status).toBe(303)
+    expect(reminted.state.headers?.['set-cookie']).toMatch(/; Max-Age=2592000;/u)
   })
 
-  it('keeps HTTPS port 443 distinct from HTTP port 80 with one signing secret', async () => {
-    const auth = await createAuth(new RecordCredentials())
-    const plain = exchange(auth, 'harness.example')
-    const tls = exchange(auth, 'harness.example', true)
-    expect(auth.isAuthenticated(request('/', 'harness.example', { cookie: plain.cookie }), true)).toBe(false)
-    expect(auth.isAuthenticated(request('/', 'harness.example', { cookie: tls.cookie }), true)).toBe(true)
-    expect(auth.isAuthenticated(request('/', 'harness.example:443', { cookie: tls.cookie }), true)).toBe(true)
-    expect(auth.isAuthenticated(request('/', 'harness.example', { cookie: tls.cookie }))).toBe(false)
-  })
-
-  it('rejects HTTP cookie replay after enabling TLS on the same authority', async () => {
+  it('keeps the launch token stable across activations on one credential store', async () => {
     const store = new RecordCredentials()
-    const authority = 'harness.example:3080'
-    const plain = exchange(await createAuth(store), authority)
-    const restarted = await createAuth(store)
-    const denied = response()
-    expect(restarted.authorizeIndex(request('/', authority, { cookie: plain.cookie }), denied.value, true)).toBe(false)
-    expect(denied.state.status).toBe(401)
+    const first = await createAuth(store)
+    const second = await createAuth(store)
+    expect(second.authenticatedUrl('http://127.0.0.1:3080'))
+      .toBe(first.authenticatedUrl('http://127.0.0.1:3080'))
 
-    const tls = exchange(restarted, authority, true)
-    expect(tls.state.headers?.['set-cookie']).toContain('; Secure')
-    expect(restarted.isAuthenticated(request('/', authority, { cookie: tls.cookie }), true)).toBe(true)
-    expect(restarted.isAuthenticated(request('/', authority, { cookie: tls.cookie }))).toBe(false)
-    const tlsName = tls.cookie.slice(0, tls.cookie.indexOf('='))
-    const plainValue = plain.cookie.slice(plain.cookie.indexOf('=') + 1)
-    expect(restarted.isAuthenticated(request('/', authority, { cookie: `${tlsName}=${plainValue}` }), true)).toBe(false)
-  })
-
-  it('preserves the caller authority and mount while adding only this process token', async () => {
-    const auth = await createAuth(new RecordCredentials())
-    const mounted = new URL(auth.authenticatedUrl('https://gateway.example/tools/dsh/'))
-    expect(mounted.origin).toBe('https://gateway.example')
-    expect(mounted.pathname).toBe('/tools/dsh/')
-    expect([...mounted.searchParams.keys()]).toEqual(['token'])
-
-    const loopback = new URL(auth.authenticatedUrl('http://127.0.0.1:3080/'))
-    expect(loopback.origin).toBe('http://127.0.0.1:3080')
-    expect(loopback.pathname).toBe('/')
-    expect(loopback.searchParams.get('token')).toBe(mounted.searchParams.get('token'))
-
-    // The proxy preserves the browser-facing Host and strips the mount.
-    const token = mounted.searchParams.get('token')
-    const exchanged = response()
-    expect(auth.authorizeIndex(request(`/?token=${String(token)}`, 'gateway.example'), exchanged.value)).toBe(false)
-    const setCookie = exchanged.state.headers?.['set-cookie']
-    if (setCookie === undefined) throw new Error('mount exchange did not set a cookie')
-    expect(auth.isAuthenticated(request(
-      '/', 'gateway.example', { cookie: setCookie.split(';', 1)[0]! },
-    ))).toBe(true)
+    const other = await createAuth(new RecordCredentials())
+    expect(new URL(other.authenticatedUrl('http://127.0.0.1:3080')).searchParams.get('token'))
+      .not.toBe(new URL(first.authenticatedUrl('http://127.0.0.1:3080')).searchParams.get('token'))
   })
 
   it('accepts the cookie for index serving and gives every unauthenticated request one response', async () => {
@@ -331,38 +214,50 @@ describe('BrowserAuth', () => {
     const store = new RecordCredentials()
     const auth = await createAuth(store)
     const first = exchange(auth)
-    expect(store).toMatchObject({ reads: 0, modifies: 1 })
+    expect(store).toMatchObject({ reads: 0, modifies: 2 })
 
     await store.deleteRecord()
     expect(auth.isAuthenticated(request('/', '127.0.0.1:3080', { cookie: first.cookie }))).toBe(true)
     const sameActivation = exchange(auth)
     expect(auth.isAuthenticated(request('/', '127.0.0.1:3080', { cookie: sameActivation.cookie }))).toBe(true)
-    expect(store).toMatchObject({ reads: 0, modifies: 1 })
+    expect(store).toMatchObject({ reads: 0, modifies: 2 })
 
     const reactivated = await createAuth(store)
     const second = exchange(reactivated)
     expect(second.cookie).not.toBe(first.cookie)
     expect(reactivated.isAuthenticated(request('/', '127.0.0.1:3080', { cookie: first.cookie }))).toBe(false)
     expect(reactivated.isAuthenticated(request('/', '127.0.0.1:3080', { cookie: second.cookie }))).toBe(true)
-    expect(store).toMatchObject({ reads: 0, modifies: 2 })
+    expect(store).toMatchObject({ reads: 0, modifies: 4 })
   })
 
-  it('fails loud on an invalid owner record instead of replacing it', async () => {
+  it('fails loud on an invalid launch or session record instead of replacing it', async () => {
+    const unsupportedLaunch = new RecordCredentials()
+    unsupportedLaunch.launchRecord = { kind: 'api-key', key: 'not-a-launch-token' }
+    await expect(createAuth(unsupportedLaunch)).rejects.toThrow(/browser-launch credential record has an unsupported format/u)
+
+    const malformedLaunch = new RecordCredentials()
+    malformedLaunch.launchRecord = { kind: 'grant', payload: { version: 1, token: 'short' } }
+    await expect(createAuth(malformedLaunch)).rejects.toThrow(/browser-launch credential record has an invalid token/u)
+
+    const nonStringLaunch = new RecordCredentials()
+    nonStringLaunch.launchRecord = { kind: 'grant', payload: { version: 1, token: 42 } }
+    await expect(createAuth(nonStringLaunch)).rejects.toThrow(/browser-launch credential record has an invalid token/u)
+
     const unsupported = new RecordCredentials()
-    unsupported.record = { kind: 'api-key', key: 'not-a-cookie-secret' }
-    await expect(createAuth(unsupported)).rejects.toThrow(/unsupported format/u)
+    unsupported.sessionRecord = { kind: 'api-key', key: 'not-a-cookie-secret' }
+    await expect(createAuth(unsupported)).rejects.toThrow(/browser-session credential record has an unsupported format/u)
 
     const malformed = new RecordCredentials()
-    malformed.record = { kind: 'grant', payload: { version: 1, secret: 'short' } }
-    await expect(createAuth(malformed)).rejects.toThrow(/invalid secret/u)
+    malformed.sessionRecord = { kind: 'grant', payload: { version: 1, secret: 'short' } }
+    await expect(createAuth(malformed)).rejects.toThrow(/browser-session credential record has an invalid secret/u)
 
     const nonString = new RecordCredentials()
-    nonString.record = { kind: 'grant', payload: { version: 1, secret: 42 } }
-    await expect(createAuth(nonString)).rejects.toThrow(/invalid secret/u)
+    nonString.sessionRecord = { kind: 'grant', payload: { version: 1, secret: 42 } }
+    await expect(createAuth(nonString)).rejects.toThrow(/browser-session credential record has an invalid secret/u)
 
     const discarded = new RecordCredentials()
     discarded.discardWrites = true
-    await expect(createAuth(discarded)).rejects.toThrow(/was not created/u)
+    await expect(createAuth(discarded)).rejects.toThrow(/browser-launch credential record was not created/u)
 
     await expect(createAuth(new RecordCredentials(), Number.MAX_SAFE_INTEGER))
       .rejects.toThrow(/safe timestamp range/u)

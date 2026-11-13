@@ -388,3 +388,49 @@
   height: 12px;
   color: var(--dsw-alias-menu-icon);
 }
+
+/* [移植自本机 2026-11-05] 默认路由（router-*）组的折叠/展开入口 */
+.routerToggle {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 30px;
+  margin-top: 6px;
+  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-interactive-bg-hover);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 700;
+  text-align: left;
+  padding: 6px 8px;
+  display: block;
+}
+
+@media (hover: hover) {
+  .routerToggle:hover {
+    background: var(--dsw-alias-interactive-bg-hover-solid);
+  }
+}
+
+/* [2026-11-13 修正] 折叠开关吸顶：始终留在模型列表顶部，
+   展开后不必滚到 260+ 个模型行下面才能找到「收起」。 */
+.groups .routerToggle {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin-top: 0;
+  margin-bottom: 4px;
+  backdrop-filter: blur(4px);
+}
+
+.routerToggleOpen {
+  background: var(--dsw-alias-interactive-bg-hover-solid);
+}
+
+.routerToggleLabel {
+  color: inherit;
+  display: block;
+}

@@ -52,3 +52,20 @@ native/system/test/bin/
 
 # Generated company-signed CUA release record.
 /packages/experimental/cua-macos/cua-helper.json
+
+# Runtime data directories
+.dsh/
+.dsh-memory/
+.temp/
+
+# 本地运行时目录（lan-access 定制，2026-08-19 用户约定）
+python/sdk-runtime/src/deepseek_harness_runtime/runtime/deepseek-harness-sdk-runtime-*
+python/sdk-runtime/src/deepseek_harness_runtime/runtime/node/
+
+# TypeScript compiler artifacts that a failed composite build can emit next to
+# their sources (tsc's error-recovery emit path). Upstream builds stay clean,
+# so these never belong in the tree.
+packages/*/*/src/**/*.js
+packages/*/*/src/**/*.js.map
+packages/*/*/src/**/*.d.ts
+packages/*/*/src/**/*.d.ts.map

@@ -102,9 +102,17 @@ export interface Config {
    * server on this machine; any other literal serves the network that address
    * belongs to, over plain HTTP unless `tls` is set. The unspecified address —
    * IPv4 any, IPv6 any, and the IPv4-mapped forms of IPv4 any — is rejected at
-   * load: it would expose the port on every interface at once.
+   * load: it would expose the port on every interface at once. A deployment
+   * that wants every interface opts in explicitly with `allowWildcardHost`.
    */
   host: string
+  /**
+   * Allow a wildcard bind address (`0.0.0.0`, `::`, and their IPv4-mapped
+   * forms). The default rejects the unspecified address because it exposes the
+   * port on every interface at once; a deployment that accepts that exposure
+   * — a trusted LAN, for instance — turns this on knowingly. @default false
+   */
+  allowWildcardHost?: boolean
   /** Listen port; zero requests an OS-assigned port. */
   port: number
   /**
@@ -356,14 +364,15 @@ async function writeResponse(res: ServerResponse, response: Response, head: bool
  */
 export class WebServer extends Service {
   static Config: z<Config> = z.object({
+    // The literal check needs no sibling field, so it stays a field transform.
+    // The wildcard rule needs `allowWildcardHost`, so it runs in `init`, where
+    // the whole validated config is available.
     host: z.transform(z.string(), (value) => {
       const parsed = parseIpLiteral(value)
       if (parsed === undefined) throw notLiteralError(value)
-      if (isWildcardAddress(parsed)) {
-        throw new Error(`webserver: host ${JSON.stringify(value)} is an unspecified (wildcard) address, which is not supported: binding every interface would expose remote code execution to the network; bind one concrete IPv4 or IPv6 address of a local interface instead`)
-      }
       return value
     }).required(),
+    allowWildcardHost: z.boolean().default(false),
     port: z.natural().max(65535).required(),
     // An omitted object must not become `{}` and fail the required pair fields.
     tls: z.object({
@@ -526,6 +535,12 @@ export class WebServer extends Service {
 
   /** Listen; resolves once the socket is bound (rejection = FAILED fiber). */
   async [Service.init](): Promise<void> {
+    // The unspecified address is refused here rather than in the schema: the
+    // refusal depends on the sibling `allowWildcardHost` flag, and a field
+    // transform cannot read a sibling field.
+    if (isWildcardHost(this.config.host) && this.config.allowWildcardHost !== true) {
+      throw new Error(`webserver: host ${JSON.stringify(this.config.host)} is an unspecified (wildcard) address, which is not supported: binding every interface would expose remote code execution to the network; bind one concrete IPv4 or IPv6 address of a local interface instead, or set allowWildcardHost to accept the exposure`)
+    }
     const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
       /* v8 ignore next -- `?? '/'` arm: node:http always sets url on server
       requests; the field is only optional on the client-side IncomingMessage type */

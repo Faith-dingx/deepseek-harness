@@ -74,6 +74,9 @@ export function ModelSelect(
   const [query, setQuery] = useState('')
   const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null)
   const [selectionFocus, setSelectionFocus] = useState(false)
+  // [移植自本机 2026-11-05] 默认路由（router-*）组默认折叠：三个默认路由共 260+ 个模型，
+  // 平铺出来极难找。收进一个可展开的二级入口后，直连厂商一眼可见，路由模型按需展开。
+  const [routerGroupsOpen, setRouterGroupsOpen] = useState(false)
   // The in-menu error strip serves catalog loads (its Retry re-runs the
   // load); a rejected SELECTION announces through the transient toast
   // instead, so the strip renders only while the latest failure-capable
@@ -113,9 +116,27 @@ export function ModelSelect(
       } satisfies ModelSelection,
     }))), [groups])
   const showSearch = choices.length > 4
-  const filteredGroups = useMemo(() => groups.map(group => ({
+  // [移植自本机 2026-11-05] 默认路由（router-*）组与直连厂商分组开：
+  // 直连厂商平铺，路由组收进一个可展开的二级入口（默认收起）。
+  // 搜索时（query 非空）路由组一并展开——用户搜到关键词就该看到结果。
+  const ROUTER_GROUP_RE = /^router-/
+  const allFilteredGroups = useMemo(() => groups.map(group => ({
     ...group, models: rankByName(group.models, showSearch ? query.trim() : ''),
   })).filter(group => group.models.length > 0), [groups, query, showSearch])
+  const filteredGroups = useMemo(() => {
+    if (routerGroupsOpen || query.trim().length > 0) return allFilteredGroups
+    return allFilteredGroups.filter(group => !ROUTER_GROUP_RE.test(group.id))
+  }, [allFilteredGroups, routerGroupsOpen, query])
+  // [2026-11-13 修正] 折叠开关按钮用的计数：不随展开/收起变化，始终反映当前
+  // 搜索结果里「默认路由」这一类共有多少个组、多少个模型。
+  const routerGroupCount = useMemo(() =>
+    allFilteredGroups.filter(group => ROUTER_GROUP_RE.test(group.id)).length,
+  [allFilteredGroups])
+  const routerModelCount = useMemo(() =>
+    allFilteredGroups
+      .filter(group => ROUTER_GROUP_RE.test(group.id))
+      .reduce((sum, group) => sum + group.models.length, 0),
+  [allFilteredGroups])
   const visibleModels = useMemo(() => filteredGroups.flatMap(group => group.models.map(model => ({
     provider: group.id, model: model.id,
   }))), [filteredGroups])
@@ -565,8 +586,26 @@ export function ModelSelect(
                 className={clsx(css.groups, 'scrollable')}
                 role="menu"
                 aria-label={t('menu.model')}
-                hidden={filteredGroups.length === 0}
+                hidden={filteredGroups.length === 0 && routerGroupCount === 0}
               >
+                {/* [2026-11-13 修正] 展开/收起合并为一个按钮，置于列表最上方（吸顶），
+                    避免展开后收起入口被 260+ 个模型行顶到列表底部而找不到。 */}
+                {routerGroupCount > 0 && (
+                  <button
+                    type="button"
+                    role="button"
+                    className={clsx(css.routerToggle, routerGroupsOpen && css.routerToggleOpen)}
+                    onClick={() => setRouterGroupsOpen(!routerGroupsOpen)}
+                    title={routerGroupsOpen ? '收起默认路由（模型路由三个通道）的模型' : '展开默认路由（模型路由三个通道）的模型'}
+                    aria-expanded={routerGroupsOpen}
+                  >
+                    <span className={css.routerToggleLabel}>
+                      {routerGroupsOpen
+                        ? '收起默认路由模型'
+                        : `默认路由（模型路由三个通道） · ${routerModelCount} 个模型`}
+                    </span>
+                  </button>
+                )}
                 {filteredGroups.map((group) => {
                   return (
                     <MenuGroup key={group.id} label={group.provider.name}>
@@ -609,6 +648,13 @@ export function ModelSelect(
                     </MenuGroup>
                   )
                 })}
+                {/* [移植自本机 2026-11-05 / 2026-11-13 修正] 默认路由（模型路由三个通道）的折叠开关。
+                    三个通道共 260+ 个模型，平铺出来极难找；收进这个入口后，
+                    直连厂商一眼可见，需要路由模型时再点开。
+                    2026-11-13 修正：原实现把「展开」按钮放在列表末尾、「收起」按钮放在展开后
+                    260 多个模型行的下面 —— 展开后收起按钮被顶到列表最底部，滚到底才看得见，
+                    等于「展开后无法再收起」。现改为：展开/收起合并为一个按钮，放在列表最上方
+                    （吸顶），点一下即切换展开/收起状态。 */}
               </div>
               {state.status === 'ready' && filteredGroups.length === 0 && (
                 <div className={css.empty} role="status">{t(choices.length === 0 ? 'empty.models' : 'search.empty')}</div>

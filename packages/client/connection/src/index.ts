@@ -9,7 +9,7 @@ import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { API_PATH } from './api-path.ts'
 import { CONNECT_PATH } from './connect-protocol.ts'
 import { bridge, DEFAULT_MAX_REQUEST_BODY_BYTES } from './http-bridge.ts'
-import { assertTrustedAuthority } from './api-request-trust.ts'
+import { assertTrustedAuthority, isTrustedApiRequest } from './api-request-trust.ts'
 import { BrowserAuth } from './browser-auth.ts'
 import { HostConnectionService } from './rpc-host.ts'
 import { ConnectionRecoveryConfigSchema, resolveConnectionConfig, type ConnectionRecoveryConfig } from './recovery-config.ts'
@@ -117,9 +117,93 @@ export const Config: z<ConnectionConfig> = z.object({
 })
 
 /**
+ * Methods gated to loopback by default; a deployment that expressly lists
+ * non-loopback authorities in `trustedHosts` opens them to those clients.
+ * Endpoint strings are the live wire form `<namespace>/<method>` — the same
+ * slash form the gateway dispatches (client `endpointOf` builds
+ * `${namespace}/${method}`). Any other spelling can never match and silently
+ * de-fences the method, as the 0.1.5 drift proved twice: the wire switched
+ * from the apiProxy-era dot form, and `settings.openDocument` renamed to
+ * `settings.openSettingsDocument`.
+ *
+ * The pinned plane is configuration, host desktop/filesystem, deployment
+ * introspection, and live-runtime management: the settings and credential
+ * domains mutate the user's configuration and secret store, and READING them
+ * is equally privileged — `settings/describe` returns every exposed
+ * namespace's configuration and `credentials/describe` reports whether an
+ * arbitrary environment-variable name is configured and where from, which is
+ * reconnaissance no anonymous caller should have. Native dialogs, document
+ * openers, and the directory picker act on the host machine or reveal host
+ * paths. `pluginInventory/list` and `dynamicCordisRunner/inventory` read the
+ * deployment's plugin roster and preset compositions; the dynamic runner
+ * additionally starts, stops, and invokes plugin host halves — an arbitrary
+ * method-invocation primitive that must not bypass this fence. Reading the
+ * preset roster (`agentPresets/read`) is reconnaissance for the same reason.
+ * `trustedHosts` is a DNS-rebinding fence, explicitly not authentication, so
+ * the whole plane stays loopback-same-origin by default until a real
+ * authentication layer exists. `llm/discoverModels` belongs to that plane on
+ * both counts: it carries a draft credential, and it makes the HOST issue a
+ * GET to a URL the caller chose and reports back the status or the parsed
+ * body — an anonymous LAN caller would have a probe for whatever the host can
+ * reach and the browser cannot.
+ *
+ * Deliberately NOT here: the interaction plane a LAN client's GUI legitimately
+ * needs — session chat/queue control, workspace roster edits, file uploads,
+ * subagent/goal/feedback/commands calls, `agentPresets/list` and
+ * `agentPresets/select` (choosing a preset is not pinned; `session/create`
+ * already takes an `agentPreset`, and any caller that may start a session at
+ * all can already run commands as this process, so pinning the switch would be
+ * a fence beside an open gate), and the dynamic runner's client-glue methods
+ * (`getClientCode`, `resolveRequestRun`, `settleUserRun`, `resolveInspectQuery`,
+ * `reportRenderFailure`, `reportClientGuardFailure`) that ship authored code
+ * and relay panel interaction. The model catalog (`llm/providers`,
+ * `llm/models`, `llm/listProviders`, `llm/listConfigurableProviders`) carries
+ * provider ids, display names, and model lists — no endpoints, keys, or key
+ * state — and a LAN client's model picker legitimately needs it.
+ */
+const PRIVILEGED_METHODS = new Set([
+  // Settings and credentials: redacted reads and every write of the user's
+  // configuration and secret store.
+  'settings/describe',
+  'settings/canOpenAgentPresetDirectory',
+  'settings/openSettingsDocument',
+  'settings/openAgentPresetDirectory',
+  'settings/update',
+  'settings/replace',
+  'settings/mutate',
+  'credentials/describe',
+  'credentials/set',
+  'credentials/unset',
+  // Host desktop and filesystem: native dialogs, document openers, and the
+  // directory picker (list/create touch the host filesystem directly).
+  'directoryPicker/pick',
+  'directoryPicker/list',
+  'directoryPicker/createDirectory',
+  'session/canOpenWorkspacePath',
+  'session/openWorkspacePath',
+  // Preset roster: read/copy/remove rearrange or reveal what the deployment
+  // offers. list and select stay open — see the choice reasoning above.
+  'agentPresets/read',
+  'agentPresets/copy',
+  'agentPresets/deletePreset',
+  'llm/discoverModels',
+  // Deployment introspection and live-runtime management.
+  'pluginInventory/list',
+  'dynamicCordisRunner/inventory',
+  'dynamicCordisRunner/invoke',
+  'dynamicCordisRunner/runHostHalf',
+  'dynamicCordisRunner/syncInspectManifest',
+  'dynamicCordisRunner/undefineFromPanel',
+  'dynamicCordisRunner/stopFromPanel',
+])
+
+/**
  * Provides carrier-neutral RPC and Fetch registries. When `webServer` is
  * present, the plugin also mounts the `/api` browser transport with Host/Origin
- * checks and persistent browser authentication.
+ * checks, persistent browser authentication, and a privileged-method fence:
+ * methods in `PRIVILEGED_METHODS` additionally pass the `trustedHosts` fence,
+ * so they stay loopback-same-origin by default and open to explicitly trusted
+ * non-loopback authorities on a LAN deployment.
  * @param ctx - Host plugin context.
  * @param config - resolved plugin config (schema defaults applied).
  */
@@ -152,6 +236,17 @@ export async function apply(ctx: Context, config?: ConnectionConfig): Promise<vo
         if ('rejection' in admission) {
           res.writeHead(admission.rejection)
           res.end(admission.rejection === 401 ? 'unauthorized' : 'forbidden')
+          return
+        }
+        // Privileged-method fence: loopback-same-origin by default, open to
+        // explicitly trusted non-loopback authorities via `trustedHosts`.
+        const pathname = new URL(req.url ?? '/', 'http://localhost').pathname
+        const method = pathname.startsWith(`${API_PATH}/`)
+          ? pathname.slice(API_PATH.length + 1)
+          : undefined
+        if (method !== undefined && PRIVILEGED_METHODS.has(method) && !isTrustedApiRequest(req, trustedHosts)) {
+          res.writeHead(403)
+          res.end('forbidden')
           return
         }
         await webCtx.waterfall('connection/request', req, res, () => bridge(req, res, fetchHandler, admission.peer, maxRequestBodyBytes))

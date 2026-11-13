@@ -1,0 +1,15 @@
+# Cordis module registration for @deepseek-ai/dsh-subagent-guard.
+#
+# This package publishes one cordis module; it resolves through the package
+# `exports` (lib/index.js) once built.
+#
+# Mounting (host layer, see docs/计划.md T12):
+#   - insert:
+#       - id: dsh-subagent-guard
+#         name: '@deepseek-ai/dsh-subagent-guard'
+#
+modules:
+  - id: dsh-subagent-guard
+    plugin: '@deepseek-ai/dsh-subagent-guard'
+    entry: lib/index.js
+    inject: [subagents, sessions]
