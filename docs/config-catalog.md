@@ -171,6 +171,43 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-preset-registry -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-agent-presets -->
+<a id="deepseek-aidsh-agent-presets"></a>
+
+## `@deepseek-ai/dsh-agent-presets`
+
+- `inject`: `agentPresets`
+- `source`: [`packages/preset/agent-presets/src/index.ts:33`](../packages/preset/agent-presets/src/index.ts)
+
+```ts config-catalog
+/** Plugin config: extra roots to scan, and whether the harness-home user root is scanned. */
+export interface Config {
+  /** Extra scanned roots in precedence order; an earlier root wins a duplicate id. */
+  roots: PresetRoot[]
+  /**
+   * Append the harness home's `USER_PRESET_DIR` (`$DSH_HOME/.agent-presets`)
+   * as a `user` root, after every configured root. False scans only `roots`.
+   */
+  includeUserRoot: boolean
+}
+
+/** One directory scanned for preset subdirectories. */
+export interface PresetRoot {
+  /** Directory holding one subdirectory per preset; a leading `~` expands. */
+  path: string
+  /** Trust recorded on every preset discovered under this root. */
+  trust: PresetTrust
+}
+
+/**
+ * Where a preset's composition came from. A `system` preset ships with the
+ * deployment; a `user` preset was authored locally, by a person or by an
+ * agent, and therefore carries the same trust as shell access.
+ */
+export type PresetTrust = 'system' | 'user'
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-agent-presets -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-agent-team -->
 <a id="deepseek-aidsh-agent-team"></a>
 
@@ -954,6 +991,31 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-deepseek-chat-import -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-dep-align-guard -->
+<a id="deepseek-aidsh-dep-align-guard"></a>
+
+## `@deepseek-ai/dsh-dep-align-guard`
+
+- `inject`: `agents` · `tools`
+- `source`: [`packages/extensions/dsh-dep-align-guard/src/index.ts:95`](../packages/extensions/dsh-dep-align-guard/src/index.ts)
+
+```ts config-catalog
+/** Plugin configuration, validated by the schemastery schema. */
+export interface DepGuardConfig {
+  /** 被守卫的 workspace 根目录（含 node_modules/）。默认: 继承 `DSH_WORKSPACE` 或 process.cwd()。 */
+  workspaceRoot?: string
+  /** 告警文件所在目录，默认 `~/.dsh/.alerts`。 */
+  alertDir?: string
+  /** 判据③ dry-run 超时毫秒数，默认 30000。 */
+  timeoutMs?: number
+  /** 是否执行判据③（lockfile 一致性 dry-run）。默认 true（重型仓库可关掉）。 */
+  runLockfileCheck?: boolean
+  /** 判据③ 使用的 pnpm 可执行文件。默认 `pnpm`。 */
+  pnpmCommand?: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-dep-align-guard -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-experimental-api-speech-to-text -->
 <a id="deepseek-aidsh-experimental-api-speech-to-text"></a>
 
@@ -1702,6 +1764,45 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-goal -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-guard-main-agent -->
+<a id="deepseek-aidsh-guard-main-agent"></a>
+
+## `@deepseek-ai/dsh-guard-main-agent`
+
+- `inject`: `agents` · `tools`
+- `source`: [`packages/extensions/guard-main-agent/src/index.ts:61`](../packages/extensions/guard-main-agent/src/index.ts)
+
+```ts config-catalog
+/** Plugin configuration, validated by the schemastery schema. */
+export interface Config {
+  /** Classifier chat-completions endpoint (defaults to the LAN gateway). */
+  classifierEndpoint?: string
+  /** Classifier model id used for boundary reviews. */
+  classifierModel?: string
+  /** Gated-call fallback when the classifier is unavailable: close blocks, open allows (code-class always fails close). */
+  fallback?: 'close' | 'open'
+  /** Diagnostic (non-gating) classifier-call fallback when the classifier is unavailable: close blocks, open allows. */
+  diagnosticFallback?: 'close' | 'open'
+  /** Code-class (bash/shell/edit) fallback when the classifier is unavailable: close delegates, open allows (2026-10-30 用户授权). */
+  codeClassFallback?: 'close' | 'open'
+  /** Per-classifier-request timeout in milliseconds. */
+  timeoutMs?: number
+  /** Retry attempts after a failed classifier call. */
+  retryCount?: number
+  /** Classification cache entry lifetime in milliseconds. */
+  cacheTtlMs?: number
+  /** Maximum number of classification cache entries. */
+  cacheMax?: number
+  /** Agent-preset id whose role boundary this guard enforces. */
+  presetId?: string
+  /** Optional override path for the file-write whitelist policy. */
+  filePolicyPath?: string
+  /** Optional override path for the role-boundary document. */
+  boundaryDocPath?: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-guard-main-agent -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-headless -->
 <a id="deepseek-aidsh-headless"></a>
 
@@ -1937,9 +2038,17 @@ export interface Config {
    * server on this machine; any other literal serves the network that address
    * belongs to, over plain HTTP unless `tls` is set. The unspecified address —
    * IPv4 any, IPv6 any, and the IPv4-mapped forms of IPv4 any — is rejected at
-   * load: it would expose the port on every interface at once.
+   * load: it would expose the port on every interface at once. A deployment
+   * that wants every interface opts in explicitly with `allowWildcardHost`.
    */
   host: string
+  /**
+   * Allow a wildcard bind address (`0.0.0.0`, `::`, and their IPv4-mapped
+   * forms). The default rejects the unspecified address because it exposes the
+   * port on every interface at once; a deployment that accepts that exposure
+   * — a trusted LAN, for instance — turns this on knowingly. @default false
+   */
+  allowWildcardHost?: boolean
   /** Listen port; zero requests an OS-assigned port. */
   port: number
   /**
@@ -2605,6 +2714,81 @@ export interface McpManagedServerEntry {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-mcp-manager -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-memory-guard -->
+<a id="deepseek-aidsh-memory-guard"></a>
+
+## `@deepseek-ai/dsh-memory-guard`
+
+- `inject`: `agents` · `tools`
+- `source`: [`packages/extensions/dsh-memory-guard/src/index.ts:65`](../packages/extensions/dsh-memory-guard/src/index.ts)
+
+```ts config-catalog
+/** Plugin configuration, validated by the schemastery schema. */
+export interface Config {
+  /** Also guard the read-only memory queries (default: false). */
+  includeReadOnlyTools?: boolean
+  /** Custom detection regex source (default: {@link DEFAULT_PATTERN}). */
+  pattern?: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-memory-guard -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-memory-manager -->
+<a id="deepseek-aidsh-memory-manager"></a>
+
+## `@deepseek-ai/dsh-memory-manager`
+
+- `source`: [`packages/extensions/dsh-memory-manager/src/config.ts:205`](../packages/extensions/dsh-memory-manager/src/config.ts)
+
+```ts config-catalog
+/**
+ * Plugin configuration (计划 v18 §8.3-T12). All fields optional with the
+ * plan's defaults; callers get the effective values through
+ * {@link resolveConfig}.
+ */
+export interface PluginConfig {
+  /** Chat-completions endpoint for this plugin's LLM calls (summary + classification). */
+  summaryEndpoint?: string
+  /** Model id used to generate conversation summaries (per-turn compression). */
+  summaryModel?: string
+  /** Model id used by the audit pipeline's memory-kind classification. */
+  classifyModel?: string
+  /** History compression fires when turns >= threshold (§4.2.4). */
+  triggerThresholdTurns?: number
+  /** Recent turns kept verbatim (§4.2.4). */
+  retainRecentTurns?: number
+  /** mtime poll interval (步骤①). */
+  pollIntervalMs?: number
+  /** Unknown-source write wait (步骤②). */
+  confirmWaitMs?: number
+  /** pendingWrite map entry lifetime (步骤②). */
+  pendingWriteTtlMs?: number
+  /** Classify confidence threshold (§4.2.2). */
+  classifyConfidenceThreshold?: number
+  /** Classify LLM call timeout (9888 gateway, 大窗口防护). */
+  classifyTimeoutMs?: number
+  /** Summarize LLM call timeout (9888 gateway, 大窗口防护). */
+  summaryTimeoutMs?: number
+  /** Max pending segments sent to the classify LLM in one batch (newest win). */
+  classifyMaxBatch?: number
+  /** Max still-useful segments sent to the summarize LLM (newest win). */
+  summarizeMaxSegments?: number
+  /** Per-segment char cap for LLM payloads (truncated with an ellipsis marker). */
+  llmSegmentChars?: number
+  /** Maintenance: archive files older than N days get gzip-compressed (§5.3). */
+  archiveMaxAgeDays?: number
+  /** Maintenance: summary older than N days moves to archive/summaries (§5.3). */
+  summaryMaxAgeDays?: number
+  /** Maintenance: suggestion entries older than N days expire (§5.3). */
+  suggestionMaxAgeDays?: number
+  /** Summary length budget: total lines (计划 v18 §3.6 长度预算). */
+  maxSummaryLines?: number
+  /** Optional override of the history archive root (default per workspace). */
+  historyArchiveRoot?: string | null
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-memory-manager -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-message-feedback -->
 <a id="deepseek-aidsh-message-feedback"></a>
@@ -3546,6 +3730,38 @@ export type PythonEnvironment = 'workspace-dependencies' | 'user'
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-skill-office -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-skill-router -->
+<a id="deepseek-aidsh-skill-router"></a>
+
+## `@deepseek-ai/dsh-skill-router`
+
+- `inject`: `agents`
+- `source`: [`packages/extensions/skill-router/src/index.ts:38`](../packages/extensions/skill-router/src/index.ts)
+
+```ts config-catalog
+/** Plugin configuration, validated by the schemastery schema. */
+export interface Config {
+  /** Auxiliary classifier Chat Completions endpoint. */
+  classifierEndpoint?: string
+  /** Auxiliary classifier model id. */
+  classifierModel?: string
+  /** Fallback policy when classification fails: 'close' | 'open' | 'minimal'. */
+  fallback?: FallbackMode
+  /** Classifier request timeout, milliseconds. */
+  timeoutMs?: number
+  /** Cache TTL, milliseconds. */
+  cacheTtlMs?: number
+  /** LRU cache cap. */
+  cacheMax?: number
+  /** Agent/preset id used in the classification cache key (optional). */
+  presetId?: string
+}
+
+/** How the plugin behaves when the classifier is unavailable or its output is unreadable. */
+export type FallbackMode = 'close' | 'open' | 'minimal'
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-skill-router -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-spill-local -->
 <a id="deepseek-aidsh-spill-local"></a>
 
@@ -3928,6 +4144,38 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-subagent-fork-in-process -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-subagent-guard -->
+<a id="deepseek-aidsh-subagent-guard"></a>
+
+## `@deepseek-ai/dsh-subagent-guard`
+
+- `inject`: `subagents` · `sessions`
+- `source`: [`packages/extensions/dsh-subagent-guard/src/types.ts:26`](../packages/extensions/dsh-subagent-guard/src/types.ts)
+
+```ts config-catalog
+/** Allow callers to pass a partial config; gaps are filled with defaults. */
+export type RawConfig = Partial<GuardConfig>
+
+/**
+ * Resolved guard behaviour. `maxConcurrent` caps simultaneous in-flight
+ * subagent runs; `idleTimeoutMs` is how long a run may sit without session
+ * progress (or, for remote runs, without settling at all) before the guard
+ * force-disposes it; `idlePollMs` is the watchdog cadence; `enabled` is a
+ * master switch that bypasses every interception when false.
+ */
+export interface GuardConfig {
+  /** Default 2, minimum 1. */
+  maxConcurrent: number
+  /** Default 600000 (10min), minimum 1000. */
+  idleTimeoutMs: number
+  /** Default 30000 (30s), minimum 1000. */
+  idlePollMs: number
+  /** Default true. */
+  enabled: boolean
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-subagent-guard -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-subagent-spawn-in-process -->
 <a id="deepseek-aidsh-subagent-spawn-in-process"></a>
@@ -5166,6 +5414,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-host-directory-picker-auto` | `webServer` · `connection` · `loader` | [`packages/host/directory-picker-auto/src/index.ts`](../packages/host/directory-picker-auto/src/index.ts) |
 | `@deepseek-ai/dsh-host-directory-picker-native` | — | [`packages/host/directory-picker-native/src/index.ts`](../packages/host/directory-picker-native/src/index.ts) |
 | `@deepseek-ai/dsh-host-plugin-inventory` | `loader` | [`packages/host/plugin-inventory/src/index.ts`](../packages/host/plugin-inventory/src/index.ts) |
+| `@deepseek-ai/dsh-injection-manager` | `systemPrompt` · `tools` | [`packages/extensions/dsh-injection-manager/src/index.ts`](../packages/extensions/dsh-injection-manager/src/index.ts) |
 | `@deepseek-ai/dsh-llm` | — | [`packages/llm/llm/src/index.ts`](../packages/llm/llm/src/index.ts) |
 | `@deepseek-ai/dsh-lsp` | — | [`packages/lsp/lsp/src/index.ts`](../packages/lsp/lsp/src/index.ts) |
 | `@deepseek-ai/dsh-mcp-resources` | `tools` | [`packages/mcp/mcp-resources/src/index.ts`](../packages/mcp/mcp-resources/src/index.ts) |
