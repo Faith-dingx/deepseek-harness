@@ -39,11 +39,14 @@
   en: 97d8f71fda5ed9b6
   zh: fe1d0bd886dc2437
 /deepseek-ai-dsh-session-query-sqlite/understand-the-implementation/source-map:
-  en: b3815ff8f97ba2c2
-  zh: 2955152a8f33b40a
+  en: 1ba15aecf7725a8b
+  zh: 2594d901ff9acfee
 /deepseek-ai-dsh-session-query-sqlite/understand-the-implementation/index-lifecycle:
   en: 3a99cf9f8f64ec0e
   zh: 40585b4764282881
+/deepseek-ai-dsh-session-query-sqlite/understand-the-implementation/stop-behavior:
+  en: acbaf632e54662c6
+  zh: 24eee846ec7453f9
 /deepseek-ai-dsh-session-query-sqlite/understand-the-implementation/schema-ownership:
   en: cb1e6861a47a618c
   zh: 18863cdd4986f4b7

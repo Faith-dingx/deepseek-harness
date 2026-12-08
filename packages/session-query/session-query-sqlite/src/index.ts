@@ -42,6 +42,11 @@ import {
   openSearchDatabase,
 } from './schema.ts'
 import {
+  checkpointIndexDatabase,
+  trackIndexDatabase,
+  untrackIndexDatabase,
+} from './wal-checkpoint.ts'
+import {
   type NormalizedEventRequest,
   type NormalizedSessionRequest,
   FTS_HIGHLIGHT_END,
@@ -353,12 +358,24 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
         // Opening already closed a partially-created handle; disposal only waits.
       }
     }
-    this._db?.close()
+    const db = this._db
     this._db = undefined
+    if (db === undefined) return
+    untrackIndexDatabase(db)
+    // Fold the write-ahead log back into the database before the handle goes
+    // away: a stop that never closes the handle leaves the log on disk at full
+    // size, and a clean stop leaves it truncated to zero bytes.
+    checkpointIndexDatabase(db)
+    try {
+      db.close()
+    } catch {
+      // A handle that refuses to close must not fail the rest of the teardown.
+    }
   }
 
   private async _open(): Promise<void> {
     this._db = await openSearchDatabase(this.config.path, this.config.journalMode)
+    trackIndexDatabase(this._db)
     const state = this._db.prepare(
       'SELECT global_generation FROM search_state WHERE singleton = 1',
     ).get() as { global_generation: number }

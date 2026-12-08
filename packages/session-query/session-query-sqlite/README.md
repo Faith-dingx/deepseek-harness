@@ -98,12 +98,18 @@ The design history lives in the [SQLite FTS5 session search note](../../../.agen
 | [`src/index.ts`](src/index.ts) | Service: config, openAt lifecycle, serialized reconciliation, query execution, cursors |
 | [`src/query.ts`](src/query.ts) | Request normalization, parameterized predicates, snippets, predicate and binding budgets |
 | [`src/schema.ts`](src/schema.ts) | Database schema, application-id ownership, in-place reset, owner-only file creation |
+| [`src/wal-checkpoint.ts`](src/wal-checkpoint.ts) | Stop-time WAL convergence: best-effort checkpoint plus the process-exit flush |
 
 ### Index lifecycle
 
 Persisted FTS rows live in a dedicated derived database and survive restarts; live sessions use connection-local TEMP tables that shadow the durable base for the same session and reveal it again when the live owner detaches. Both tables retain the exact inherited cut in numeric `seed_length`; reconstructed headers expose only `isSeeded`, while the cut participates in live fingerprints and persisted source revisions. Each search runs one serialized observation: list persistence snapshots, compare per-session revisions with the indexed rows, read only new or changed logs through a read handle (balancing an interrupted final turn in memory, never writing back), extract semantic documents, and commit the reconciliation in one transaction before running the query. Repeated queries and unchanged reopens read nothing; switching stores or observing new, changed, deleted, or externally repaired sources reconciles on the next stable observation. Source or transaction failure commits nothing and the next search retries.
 
+### Stop behavior
+
+A WAL index keeps its write-ahead log beside the database until the log is folded back in. The service converges it on every stop: disposing the plugin — the path a `SIGTERM` supervisor stop takes — checkpoints the log with `PRAGMA wal_checkpoint(TRUNCATE)` and closes the handle, so the log ends empty instead of holding every committed row of the session. A stop that skips disposal (a forced exit after the shutdown grace) reaches the same convergence through a process-exit hook, because node:sqlite is synchronous and the hook runs while the process still has its handle. The checkpoint is best-effort: a busy log, a closed handle, or a failing statement is swallowed and never blocks the exit.
+
 ### Schema ownership
+
 
 The database carries an application id and schema version 8. Opening refuses a file owned by another application or a canonical database, rejects unknown user tables, and only a recognized incompatible derived schema resets in place — so an unrelated or session-persistence database is never touched. On POSIX filesystems, missing directories and database files are created owner-only (`0700` and `0600` before the process umask). Exactly one service in one process owns a derived-index path; generations and TEMP shadow state are connection-owned.
 
