@@ -43,6 +43,12 @@ export interface WebStartupValues {
   publicUrl?: string
   /** Explicit `--trusted-host` authorities, in argument order. */
   trustedHosts: string[]
+  /**
+   * Explicit `--trusted-source` network blocks, in argument order. A source
+   * inside one of them may receive an anonymous browser session; every other
+   * remote source is refused the session even when it forges a loopback Host.
+   */
+  trustedSourceCidrs: string[]
   /** Server certificate chain and unencrypted private key supplied together. */
   tls?: TlsConfig
 }
@@ -55,8 +61,38 @@ interface WebOptions {
   port?: string
   publicUrl?: string
   trustedHost?: string[]
+  trustedSource?: string[]
   tlsCert?: string
   tlsKey?: string
+}
+
+/**
+ * Collect a repeatable source-block flag: every occurrence appends its
+ * values, so the flag may be written once per block or once with several.
+ * @param value - the block(s) this occurrence named.
+ * @param previous - the blocks named by earlier occurrences.
+ * @returns every block named so far, in argument order.
+ */
+function collectCidrs(value: string | string[], previous: string[]): string[] {
+  return [...previous, ...(Array.isArray(value) ? value : [value])]
+}
+
+/**
+ * Whether a text is an IPv4 CIDR block (`a.b.c.d/prefix`). The block decides
+ * which sources may receive an anonymous browser session, so a malformed one
+ * must fail the invocation loudly instead of silently admitting nothing (or
+ * everything).
+ * @param text - the configured value, verbatim.
+ * @returns true only for a canonical IPv4 block.
+ */
+function isIpv4Cidr(text: string): boolean {
+  const slash = text.indexOf('/')
+  if (slash === -1) return false
+  const address = text.slice(0, slash).split('.')
+  const prefix = text.slice(slash + 1)
+  if (address.length !== 4) return false
+  if (!address.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255 && (part === '0' || !part.startsWith('0')))) return false
+  return /^\d{1,2}$/.test(prefix) && Number(prefix) <= 32
 }
 
 /**
@@ -74,6 +110,7 @@ function webCommand(): Command {
     .option('--port <port>', 'listen port; pass 0 to let the OS pick a free one')
     .option('--public-url <url>', 'advertise this HTTP(S) root in the printed, opened, runtime-context, and DSH_WEB_URL forms; grants no trust')
     .option('--trusted-host <authority...>', 'extra authority the /api browser-trust fence accepts (host or host:port; repeatable)')
+    .option('--trusted-source <cidr...>', 'source networks allowed to receive an anonymous browser session (IPv4 CIDR; repeatable)', collectCidrs, [])
     .option('--tls-cert <file>', 'PEM server certificate chain; requires --tls-key')
     .option('--tls-key <file>', 'unencrypted PEM private key; requires --tls-cert')
     .addHelpText('after', `
@@ -84,6 +121,8 @@ Examples:
   dsh --profile web --host 10.0.0.7          bind one local interface address
   dsh --profile web --public-url https://app.example/ui/ --trusted-host app.example
                                              advertise a prefix-stripping HTTPS proxy entry and admit its authority
+  dsh --profile web --trusted-source 10.0.0.0/8 --trusted-source 100.64.0.0/10
+                                             admit the anonymous browser session for these source networks
   dsh --profile web --tls-cert ./server-chain.pem --tls-key ./server-key.pem
                                              serve HTTPS with an existing certificate and key
 `)
@@ -119,6 +158,11 @@ export function apply(ctx: Context): void {
         program.error(`error: ${(error as Error).message}`)
       }
     }
+    for (const cidr of options.trustedSource ?? []) {
+      if (!isIpv4Cidr(cidr)) {
+        program.error(`error: --trusted-source ${JSON.stringify(cidr)} is not an IPv4 CIDR block (a.b.c.d/prefix)`)
+      }
+    }
     ctx.provide(WEB_STARTUP_SERVICE, {
       openBrowser: options.open,
       allowWildcardHost: options.allowWildcardHost,
@@ -127,6 +171,7 @@ export function apply(ctx: Context): void {
       ...options.publicUrl !== undefined && { publicUrl: options.publicUrl },
       ...tls !== undefined && { tls },
       trustedHosts: options.trustedHost ?? [],
+      trustedSourceCidrs: options.trustedSource ?? [],
     } satisfies WebStartupValues)
   })
   parseCmdline(ctx, program)
