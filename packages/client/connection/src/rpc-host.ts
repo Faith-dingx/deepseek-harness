@@ -11,7 +11,13 @@ import {
 } from './rpc.ts'
 import { clientRequestSchema } from './rpc-schema.ts'
 import { bridge } from './http-bridge.ts'
-import { isRemoteAuthority, isTrustedApiRequest } from './api-request-trust.ts'
+import {
+  isAnonymousSourceTrusted,
+  isRemoteAuthority,
+  isTrustedApiRequest,
+  parseHostAuthority,
+  readRemoteAddress,
+} from './api-request-trust.ts'
 import { API_PATH } from './api-path.ts'
 import type { BrowserAuth } from './browser-auth.ts'
 import { Peer } from './peer.ts'
@@ -83,11 +89,13 @@ export class HostConnectionService extends Service implements HostConnectionHand
    * @param ctx - owning Connection plugin context.
    * @param trustedHosts - deployment authorities accepted by the Host/Origin fence.
    * @param browserAuth - process token and persistent browser-session owner.
+   * @param trustedSourceCidrs - source blocks allowed to receive an anonymous browser session.
    */
   constructor(
     ctx: Context,
     private readonly trustedHosts: readonly string[],
     private readonly browserAuth: BrowserAuth,
+    private readonly trustedSourceCidrs: readonly string[] = [],
   ) {
     super(ctx, 'connection')
     this.owner = ctx
@@ -189,10 +197,31 @@ export class HostConnectionService extends Service implements HostConnectionHand
 
   /**
    * Authenticate an index request; native TLS listeners mint Secure cookies.
+   *
+   * The anonymous branch — the免登录 path that mints a full browser session
+   * without a credential — is granted only to a source this deployment
+   * admits: the loopback interface, or a block named in `trustedSourceCidrs`.
+   * The Host fence decides which authority the request may claim; the source
+   * fence decides who may hold the resulting session. Both must agree.
    */
   authorizeIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): boolean {
-    // [2026-11-14 免登录改造] 可信来源直接放行首页（与 2 号机同一套做法）。
-    return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:', this.isTrusted(request))
+    const carrier = this.owner.get('webServer')
+    const protocol = carrier?.protocol ?? 'http:'
+    const trusted = this.isTrusted(request)
+    let anonymous = false
+    if (trusted) {
+      const url = new URL(request.url ?? '/', 'http://dsh.invalid')
+      if (request.method === 'GET' && url.pathname === '/') {
+        anonymous = isAnonymousSourceTrusted({
+          remoteAddress: readRemoteAddress(request),
+          hostUrl: parseHostAuthority(request, protocol),
+          trustedHosts: this.trustedHosts,
+          ranges: this.trustedSourceCidrs,
+          bindHost: carrier?.host,
+        })
+      }
+    }
+    return this.browserAuth.authorizeIndex(request, response, protocol === 'https:', anonymous)
   }
 
   /** Add this process's launch token to the clean application URL. */

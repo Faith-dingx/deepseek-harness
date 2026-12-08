@@ -27,6 +27,17 @@ import { renderIndexInjections, type IndexInjection } from './injections.ts'
 export { renderIndexInjections } from './injections.ts'
 export type { IndexInjection, IndexInjectionPlacement } from './injections.ts'
 
+/**
+ * Global registry key under which every Fetch request this webserver builds
+ * carries the source address of the socket it arrived on. The Host fence
+ * (Host/Origin) answers which authority a request claims; this symbol
+ * carries the fact of who is on the other end of the socket, so a downstream
+ * trust decision can bind the two. `Symbol.for` keeps the key global: the
+ * Host half (which owns the socket) and the consumer agree on one symbol
+ * without a package dependency edge.
+ */
+export const REMOTE_ADDRESS = Symbol.for('@deepseek-ai/dsh-host-webserver/remote-address')
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     webServer: WebServer
@@ -47,7 +58,6 @@ declare module '@deepseek-ai/cordis' {
 
 /** Route match kind: 'exact' matches the pathname verbatim; 'prefix' p matches p and p/<anything>. */
 export type WebRouteKind = 'exact' | 'prefix'
-
 /** One named route registration. */
 export interface WebRoute {
   kind: WebRouteKind
@@ -706,7 +716,17 @@ export class WebServer extends Service {
     }
     res.on('close', onClose)
     try {
-      const response = await resource(new Request(target, { method: req.method, headers, signal: abort.signal }))
+      // The Fetch request carries the socket's source address under a global
+      // symbol: the Host fence alone cannot tell who sent the request, only
+      // which authority it claims. A request built without a socket (the
+      // in-process read path) carries null, which every consumer must read as
+      // "no source fact" rather than as "local".
+      const fetchRequest = new Request(target, { method: req.method, headers, signal: abort.signal })
+      Object.defineProperty(fetchRequest, REMOTE_ADDRESS, {
+        value: req.socket?.remoteAddress ?? null,
+        enumerable: false,
+      })
+      const response = await resource(fetchRequest)
       await writeResponse(res, response, req.method === 'HEAD', abort.signal)
       if (!abort.signal.aborted) {
         ended = true
