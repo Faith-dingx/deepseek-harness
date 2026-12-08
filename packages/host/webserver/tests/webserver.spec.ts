@@ -23,7 +23,7 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import HttpServer, {
-  bindUrlHost, isLoopbackHost, normalizeBindAddress, renderIndexInjections, type TlsConfig, type WebResource, type WebRoute,
+  bindUrlHost, isLoopbackHost, normalizeBindAddress, REMOTE_ADDRESS, renderIndexInjections, type TlsConfig, type WebResource, type WebRoute,
 } from '../src/index.ts'
 import { materializeTlsFixture, type TlsFixture } from './tls-fixture.ts'
 
@@ -1066,6 +1066,63 @@ describe('real Loader composition', () => {
     await loading
     expect(server.port).toBeGreaterThan(0)
     await expect(tlsRequest(server.port, '/', fixture.ca)).rejects.toThrow()
+  })
+
+  it('publishes the socket source address on every resource request', { timeout: 60_000 }, async () => {
+    // The Host fence reads the Host header; a trust decision about WHO sent
+    // the request reads this symbol. The gzip middleware clones the Node
+    // request, so the source fact must survive that hop as well.
+    for (const gzip of [false, true]) {
+      const loaded = await loadComposition(0, gzip)
+      const server = loaded.webServer
+      const port = boundPort(server.port)
+      const seen: (string | null | undefined)[] = []
+      server.register({
+        kind: 'exact',
+        path: '/source',
+        resource: (request) => {
+          seen.push((request as { [REMOTE_ADDRESS]?: unknown })[REMOTE_ADDRESS] as string | null | undefined)
+          return Promise.resolve(new Response('SOURCE'))
+        },
+      })
+      const created = await fetch(`http://127.0.0.1:${String(port)}/source`)
+      expect(created.status).toBe(200)
+      expect(await created.text()).toBe('SOURCE')
+      expect(seen).toHaveLength(1)
+      // The peer connected over the loopback interface; the spelling may be
+      // the mapped IPv6 form of the same address.
+      expect(['127.0.0.1', '::ffff:127.0.0.1', '::1']).toContain(seen[0])
+    }
+  })
+
+  it('publishes no source fact for a request that arrived without a socket', { timeout: 60_000 }, async () => {
+    const loaded = await loadComposition()
+    const server = loaded.webServer
+    const seen: (string | null | undefined)[] = []
+    server.register({
+      kind: 'exact',
+      path: '/sourceless',
+      resource: (request) => {
+        seen.push((request as { [REMOTE_ADDRESS]?: unknown })[REMOTE_ADDRESS] as string | null | undefined)
+        return Promise.resolve(new Response('SOURCELESS'))
+      },
+    })
+    const listeners = new Map<string, Set<() => void>>()
+    const res = {
+      get writableEnded() { return false },
+      get headersSent() { return false },
+      writeHead: () => res,
+      write: () => !false,
+      end: () => {},
+      destroy: () => {},
+      on: (event: string, listener: () => void) => { listeners.set(event, (listeners.get(event) ?? new Set()).add(listener)); return res },
+      once: (event: string, listener: () => void) => res.on(event, listener),
+      off: (event: string, listener: () => void) => { listeners.get(event)?.delete(listener); return res },
+    }
+    const httpServer = Reflect.get(server, 'server') as { emit(event: 'request', req: object, res: object): boolean }
+    httpServer.emit('request', { url: '/sourceless', method: 'GET', headers: { host: 'sourceless.invalid' } }, res)
+    await vi.waitFor(() => { expect(seen).toHaveLength(1) })
+    expect(seen[0]).toBeNull()
   })
 
   it('fails the fiber when the port is already taken (fail-loud at activation)', { timeout: 60_000 }, async () => {

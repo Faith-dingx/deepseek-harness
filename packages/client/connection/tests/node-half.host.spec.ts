@@ -20,6 +20,7 @@ import {
   type PeerScope,
 } from '../src/index.ts'
 import { DEFAULT_MAX_REQUEST_BODY_BYTES } from '../src/http-bridge.ts'
+import { REMOTE_ADDRESS } from '../src/api-request-trust.ts'
 import { provideBrowserCredentials } from './browser-credentials.ts'
 
 /** The Peer an index render speaks for; this listener reads no field of it. */
@@ -737,9 +738,11 @@ describe('operator-scoped connect', () => {
       const second = await connect(host, '', { cookie: api.cookie })
       expect(admitted(host.connection, second.cookie)).not.toBe(admitted(host.connection, api.cookie))
       const denied = fakeResponse()
-      expect(host.connection.authorizeIndex(fakeRequest(
-        { host: 'localhost', cookie: api.cookie }, '/',
-      ), denied.response)).toBe(false)
+      // The anonymous (免登录) branch is granted to the loopback interface
+      // only, so the request carries the source the webserver would publish.
+      const loopbackRequest = fakeRequest({ host: 'localhost', cookie: api.cookie }, '/')
+      Object.defineProperty(loopbackRequest, REMOTE_ADDRESS, { value: '127.0.0.1', enumerable: false })
+      expect(host.connection.authorizeIndex(loopbackRequest, denied.response)).toBe(false)
       expect(denied.state.status).toBe(303) // 免登录新语义：可信来源匿名放行 → 303 + 会话 cookie
       expect(denied.state.headers?.['set-cookie']).toBeDefined()
     } finally { await host.dispose() }
@@ -961,5 +964,97 @@ describe('connection node half over a real HTTP server', () => {
       await close()
       await dispose()
     }
+  })
+})
+
+describe('anonymous browser sessions are bound to the request source', () => {
+  /** An index request carrying the source address the webserver published. */
+  function sourced(
+    headers: Record<string, string>,
+    url = '/',
+    remoteAddress?: string,
+  ): IncomingMessage {
+    const request = fakeRequest(headers, url)
+    if (remoteAddress !== undefined) {
+      Object.defineProperty(request, REMOTE_ADDRESS, { value: remoteAddress, enumerable: false })
+    }
+    return request
+  }
+
+  it('grants the loopback interface an anonymous session and refuses a remote forger', async () => {
+    const host = await mounted()
+    try {
+      // The local browser: the source is the loopback interface.
+      const local = fakeResponse()
+      host.connection.authorizeIndex(sourced({ host: '127.0.0.1:3080' }, '/', '127.0.0.1'), local.response)
+      expect(local.state.status).toBe(303)
+      expect(local.state.headers?.['set-cookie']).toBeDefined()
+
+      // The proof of concept, closed: the same forged Host from a LAN socket
+      // is refused, and no session cookie is minted.
+      const remote = fakeResponse()
+      host.connection.authorizeIndex(sourced({ host: '127.0.0.1:3080' }, '/', '10.10.10.50'), remote.response)
+      expect(remote.state.status).toBe(401)
+      expect(remote.state.headers?.['set-cookie']).toBeUndefined()
+
+      // A request with no source fact at all is refused too.
+      const sourceless = fakeResponse()
+      host.connection.authorizeIndex(sourced({ host: '127.0.0.1:3080' }, '/'), sourceless.response)
+      expect(sourceless.state.status).toBe(401)
+      expect(sourceless.state.headers?.['set-cookie']).toBeUndefined()
+    } finally { await host.dispose() }
+  })
+
+  it('leaves the token exchange and the credential path untouched', async () => {
+    const host = await mounted()
+    try {
+      // The launch token is the process's own credential: it authorizes
+      // wherever it travels, so the source fence must not shadow it.
+      const url = new URL(host.connection.authenticatedUrl('http://127.0.0.1:3080'))
+      const exchanged = fakeResponse()
+      host.connection.authorizeIndex(
+        sourced({ host: '127.0.0.1:3080' }, `${url.pathname}${url.search}`, '10.10.10.50'),
+        exchanged.response,
+      )
+      expect(exchanged.state.status).toBe(303)
+      expect(exchanged.state.headers?.['set-cookie']).toBeDefined()
+
+      // A session cookie already held is a credential, not an anonymous grant.
+      const cookie = browserCookie(host.connection, '127.0.0.1:3080')
+      const admitted = fakeResponse()
+      expect(host.connection.authorizeIndex(
+        sourced({ host: '127.0.0.1:3080', cookie }, '/', '10.10.10.50'),
+        admitted.response,
+      )).toBe(true)
+      expect(admitted.state.status).toBeUndefined()
+    } finally { await host.dispose() }
+  })
+
+  it('opens a declared source block to the anonymous session', async () => {
+    const host = await mounted({ trustedSourceCidrs: ['10.10.10.0/24'] })
+    try {
+      const granted = fakeResponse()
+      host.connection.authorizeIndex(sourced({ host: '127.0.0.1:3080' }, '/', '10.10.10.50'), granted.response)
+      expect(granted.state.status).toBe(303)
+      expect(granted.state.headers?.['set-cookie']).toBeDefined()
+
+      // A source outside every declared block stays refused.
+      const refused = fakeResponse()
+      host.connection.authorizeIndex(sourced({ host: '127.0.0.1:3080' }, '/', '10.10.11.50'), refused.response)
+      expect(refused.state.status).toBe(401)
+      expect(refused.state.headers?.['set-cookie']).toBeUndefined()
+    } finally { await host.dispose() }
+  })
+
+  it('fails the load on a source block that is not an IPv4 CIDR', async () => {
+    const routes: WebRoute[] = []
+    const upgrades: WebUpgradeRoute[] = []
+    const ctx = new Context()
+    provideBrowserCredentials(ctx)
+    ctx.provide('webServer', fakeHttpServer(routes, upgrades) as WebServer)
+    const fiber = ctx.plugin({ inject: [...inject], apply }, { trustedSourceCidrs: ['10.10.10.0/33'] })
+    await expect(fiber).rejects.toThrow(/is not an IPv4 CIDR block/)
+    expect(routes).toHaveLength(0)
+    expect(upgrades).toHaveLength(0)
   })
 })
