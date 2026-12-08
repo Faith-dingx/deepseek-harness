@@ -66,6 +66,7 @@ export const apply = ctx => globalThis.__webStartupApply(ctx)
     '    port: !!js ctx.webStartup.port ?? 3080',
     '    publicUrl: !!js ctx.webStartup.publicUrl',
     '    trustedHosts: !!js ctx.webStartup.trustedHosts',
+    '    trustedSourceCidrs: !!js ctx.webStartup.trustedSourceCidrs',
     '    tls: !!js ctx.webStartup.tls',
     '- id: provider',
     `  name: ${pathToFileURL(join(dir, 'provider.mjs')).href}`,
@@ -111,6 +112,7 @@ describe('web command-line provider', () => {
       allowWildcardHost: false,
       port: 8080,
       trustedHosts: ['lab.internal', 'lab-2.internal', '10.0.0.9'],
+      trustedSourceCidrs: [],
       tls: { certFile: 'fullchain.pem', keyFile: 'private-key.pem' },
     })
     expect(observed.readerConfig).toEqual(values)
@@ -134,6 +136,7 @@ describe('web command-line provider', () => {
       openBrowser: true,
       allowWildcardHost: true,
       trustedHosts: [],
+      trustedSourceCidrs: [],
     })
     expect(observed.readerConfig).toEqual({
       host: '0.0.0.0',
@@ -142,6 +145,7 @@ describe('web command-line provider', () => {
       port: 3080,
       publicUrl: undefined,
       trustedHosts: [],
+      trustedSourceCidrs: [],
       tls: undefined,
     })
     expect(observed.exits).toEqual([])
@@ -149,15 +153,49 @@ describe('web command-line provider', () => {
 
   it('leaves deployment values to each consumer when flags omit them', async () => {
     const { values, observed } = await bootProvider([])
-    expect(values).toEqual({ openBrowser: true, allowWildcardHost: false, trustedHosts: [] })
+    expect(values).toEqual({ openBrowser: true, allowWildcardHost: false, trustedHosts: [], trustedSourceCidrs: [] })
     expect(observed.readerConfig).toEqual({
       host: '127.0.0.1',
       openBrowser: true,
       allowWildcardHost: false,
       port: 3080,
       trustedHosts: [],
+      trustedSourceCidrs: [],
     })
   })
+
+  it('publishes each --trusted-source block, in argument order', async () => {
+    const { values, observed } = await bootProvider([
+      '--trusted-source', '10.10.10.0/24',
+      '--trusted-source', '100.64.0.0/10',
+    ])
+    expect(values).toEqual({
+      openBrowser: true,
+      allowWildcardHost: false,
+      trustedHosts: [],
+      trustedSourceCidrs: ['10.10.10.0/24', '100.64.0.0/10'],
+    })
+    expect(observed.readerConfig).toEqual({
+      host: '127.0.0.1',
+      openBrowser: true,
+      allowWildcardHost: false,
+      port: 3080,
+      trustedHosts: [],
+      trustedSourceCidrs: ['10.10.10.0/24', '100.64.0.0/10'],
+    })
+    expect(observed.exits).toEqual([])
+  })
+
+  it.each(['10.10.10.0/33', '10.10.10/24', '10.10.10.0', 'not-a-cidr'])(
+    'rejects the malformed --trusted-source %s before activating consumers',
+    async (cidr) => {
+      const { values, observed } = await bootProvider(['--trusted-source', cidr])
+      expect(observed.out).toContain(`error: --trusted-source ${JSON.stringify(cidr)} is not an IPv4 CIDR block`)
+      expect(values).toBeUndefined()
+      expect(observed.readerConfig).toBeUndefined()
+      expect(observed.exits).toEqual([1])
+    },
+  )
 
   it('prints its own help and leaves the consumer pending', async () => {
     const { values, observed } = await bootProvider(['--help'])
@@ -188,6 +226,7 @@ describe('web command-line provider', () => {
       allowWildcardHost: false,
       publicUrl: 'https://web.example/ui',
       trustedHosts: ['lab.internal'],
+      trustedSourceCidrs: [],
     })
     expect(observed.readerConfig).toEqual({
       host: '127.0.0.1',
@@ -196,6 +235,7 @@ describe('web command-line provider', () => {
       port: 3080,
       publicUrl: 'https://web.example/ui',
       trustedHosts: ['lab.internal'],
+      trustedSourceCidrs: [],
     })
     expect(observed.exits).toEqual([])
   })
