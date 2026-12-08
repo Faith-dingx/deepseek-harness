@@ -260,7 +260,7 @@ export class BrowserAuth {
    * those describe a hop this process does not terminate.
    * @returns true only when the caller may serve index.html.
    */
-  authorizeIndex(req: ConnectionIndexRequest, res: ConnectionIndexResponse, secure = false): boolean {
+  authorizeIndex(req: ConnectionIndexRequest, res: ConnectionIndexResponse, secure = false, allowAnonymous = false): boolean {
     /* v8 ignore next -- node:http always supplies url on server requests. */
     const url = new URL(req.url ?? '/', 'http://dsh.invalid')
     const tokens = url.searchParams.getAll(TOKEN_QUERY)
@@ -300,6 +300,32 @@ export class BrowserAuth {
       return false
     }
     if (this.isAuthenticated(req, secure)) return true
+    // [2026-11-14 免登录改造] 可信来源（trustedHosts / 回环 / 绑定地址命中）直接放行首页。
+    // 与 2 号机同一套做法：2 号机改的是编译产物 lib/index.js（备份 index.js.bak-noauth-20261113-224108），
+    // 9 号机是源码模式运行（tsx 直跑 src），所以改这里。两边行为必须一致。
+    if (allowAnonymous) {
+      const authority = requestAudience(req.headers, secure)
+      if (req.method === 'GET' && url.pathname === '/' && authority !== undefined) {
+        const issuedAt = Date.now()
+        const expiresAt = issuedAt + this.maxAgeMilliseconds
+        const value = encodeCookie({
+          version: COOKIE_PAYLOAD_VERSION,
+          authority,
+          issuedAt,
+          expiresAt,
+        }, this.secret)
+        res.writeHead(303, {
+          'cache-control': 'no-store',
+          'location': './',
+          'referrer-policy': 'no-referrer',
+          'set-cookie': sessionCookie(
+            cookieName(authority), value, expiresAt, Math.floor(this.maxAgeMilliseconds / 1000), secure,
+          ),
+        })
+        res.end()
+        return false
+      }
+    }
     this.writeUnauthorized(req, res)
     return false
   }
