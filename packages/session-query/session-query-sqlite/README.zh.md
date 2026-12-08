@@ -98,10 +98,15 @@ kind: "package-reference"
 | [`src/index.ts`](src/index.ts) | 服务：配置、openAt 生命周期、串行化对账、查询执行、游标 |
 | [`src/query.ts`](src/query.ts) | 请求规范化、参数化谓词、摘录、谓词与绑定预算 |
 | [`src/schema.ts`](src/schema.ts) | 数据库 schema、application id 归属、原地重置、仅所有者文件创建 |
+| [`src/wal-checkpoint.ts`](src/wal-checkpoint.ts) | 停止时的 WAL 收敛：尽力 checkpoint 与进程退出时的统一 flush |
 
 ### 索引生命周期
 
 持久化 FTS 行存放在专用派生数据库中并跨重启保留；实时会话使用连接本地 TEMP 表，遮蔽同一会话的持久化基库，并在实时所有者脱离后再次显示基库。两类表都在数字 `seed_length` 中保留精确继承切点；重建的 header 只公开 `isSeeded`，而切点参与实时指纹与持久来源修订。每次搜索执行一次串行化观察：列出持久化快照、把逐会话修订与已索引行比较、只通过读取句柄读取新增或已更改日志（在内存中补齐被中断的末尾轮次，从不写回）、提取语义文档，并在运行查询前于一个事务中提交对账。重复查询与不变的重新打开不读取任何内容；切换存储或观察到新增、已更改、已删除或经外部修复的来源时，会在下次稳定观察时对账。来源或事务失败不提交任何内容，下一次搜索重试。
+
+### 停止行为
+
+WAL 索引的预写日志会留在数据库旁边，直到日志被折回主库。服务在每次停止时收敛它：插件 dispose（supervisor 发 `SIGTERM` 时走的路径）会用 `PRAGMA wal_checkpoint(TRUNCATE)` checkpoint 日志并关闭句柄，于是日志以空状态收尾，而不是留着本次会话已提交的所有行。跳过 dispose 的停止（关闭宽限期后的强制退出）通过进程退出钩子获得同样的收敛——node:sqlite 是同步的，该钩子运行时进程仍持有句柄。checkpoint 是尽力而为：日志繁忙、句柄已关闭或语句失败都会被吞掉，绝不阻塞退出。
 
 ### Schema 归属
 
