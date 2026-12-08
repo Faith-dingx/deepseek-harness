@@ -740,7 +740,8 @@ describe('operator-scoped connect', () => {
       expect(host.connection.authorizeIndex(fakeRequest(
         { host: 'localhost', cookie: api.cookie }, '/',
       ), denied.response)).toBe(false)
-      expect(denied.state.status).toBe(401)
+      expect(denied.state.status).toBe(303) // 免登录新语义：可信来源匿名放行 → 303 + 会话 cookie
+      expect(denied.state.headers?.['set-cookie']).toBeDefined()
     } finally { await host.dispose() }
   })
 
