@@ -191,7 +191,8 @@ export class HostConnectionService extends Service implements HostConnectionHand
    * Authenticate an index request; native TLS listeners mint Secure cookies.
    */
   authorizeIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): boolean {
-    return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:')
+    // [2026-11-14 免登录改造] 可信来源直接放行首页（与 2 号机同一套做法）。
+    return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:', this.isTrusted(request))
   }
 
   /** Add this process's launch token to the clean application URL. */
